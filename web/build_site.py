@@ -1,0 +1,81 @@
+#!/usr/bin/env python3
+"""Build the website: the game as a page of its own, in the folder docs/ that GitHub Pages serves.
+
+    python3 web/build_site.py           (run from the project folder; needs "npm install" once)
+
+It is the same game as index.html at the top of the project, with three differences:
+  - the 3D engine and the fonts are carried with it (tools/bundle.py), so it needs nothing from other sites;
+  - it can be added to a phone's home screen, where it opens full screen like an app (manifest, icons);
+  - it stores itself on the device and then opens without a connection (sw.js).
+Its address, name and description are in web/site.json. The address is only used for the picture and text
+that a messaging app shows when the link is shared: everything else is relative, so the folder works at any path."""
+import hashlib, json, os, re, shutil, sys
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'tools'))
+from bundle import ROOT, bundle, tally
+
+WEB = os.path.join(ROOT, 'web'); DOCS = os.path.join(ROOT, 'docs')
+INK = '#0d0a14'
+
+def main():
+    site = json.load(open(os.path.join(WEB, 'site.json')))
+    url = site['url'].rstrip('/') + '/'; name = site['name']; desc = site['description']
+    esc = lambda s: s.replace('&', '&amp;').replace('"', '&quot;').replace('<', '&lt;')
+    html, faces = bundle(DOCS,
+        'It draws in 3D and needs WebGL, which this browser or device is not providing. Updating the browser, or opening the page in another one, usually fixes it.',
+        'This browser is too old to run it, or part of the game did not arrive. Update the browser (on an iPhone, update iOS), check the connection and open the page again.')
+    # icons and the picture for shared links
+    shutil.copytree(os.path.join(WEB, 'static'), DOCS, dirs_exist_ok=True)
+    head = '\n'.join([
+        '<title>%s</title>' % esc(name),
+        '<meta name="description" content="%s">' % esc(desc),
+        '<meta name="theme-color" content="%s">' % INK,
+        '<link rel="manifest" href="manifest.webmanifest">',
+        '<link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">',
+        '<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">',
+        '<meta name="mobile-web-app-capable" content="yes">',
+        '<meta name="apple-mobile-web-app-capable" content="yes">',
+        '<meta name="apple-mobile-web-app-status-bar-style" content="black">',
+        '<meta name="apple-mobile-web-app-title" content="%s">' % esc(name),
+        '<meta property="og:type" content="website">',
+        '<meta property="og:site_name" content="%s">' % esc(name),
+        '<meta property="og:title" content="%s">' % esc(name),
+        '<meta property="og:description" content="%s">' % esc(desc),
+        '<meta property="og:url" content="%s">' % esc(url),
+        '<meta property="og:image" content="%sog.jpg">' % esc(url),
+        '<meta property="og:image:width" content="1200">',
+        '<meta property="og:image:height" content="630">',
+        '<meta name="twitter:card" content="summary_large_image">',
+    ])
+    html, k1 = re.subn(r'<title>[^<]*</title>', lambda m: head, html)
+    worker = ("<script>\n// keeps a copy of the game on this device, so that it opens without a connection after the first visit\n"
+              "if ('serviceWorker' in navigator) window.addEventListener('load', function () { navigator.serviceWorker.register('sw.js').catch(function () {}); });\n</script>\n</body>")
+    html, k2 = re.subn(r'</body>', lambda m: worker, html)
+    assert (k1, k2) == (1, 1), (k1, k2)
+    open(os.path.join(DOCS, 'index.html'), 'w').write(html)
+    json.dump({
+        'name': name, 'short_name': name, 'description': desc,
+        'start_url': './', 'scope': './', 'display': 'fullscreen', 'display_override': ['fullscreen', 'standalone'],
+        'orientation': 'landscape', 'background_color': INK, 'theme_color': INK, 'categories': ['games'],
+        'icons': [
+            {'src': 'icons/icon-192.png', 'sizes': '192x192', 'type': 'image/png', 'purpose': 'any'},
+            {'src': 'icons/icon-512.png', 'sizes': '512x512', 'type': 'image/png', 'purpose': 'any'},
+            {'src': 'icons/icon-maskable-512.png', 'sizes': '512x512', 'type': 'image/png', 'purpose': 'maskable'},
+        ],
+    }, open(os.path.join(DOCS, 'manifest.webmanifest'), 'w'), indent=2)
+    # GitHub Pages would otherwise run the folder through Jekyll, which is not wanted here
+    open(os.path.join(DOCS, '.nojekyll'), 'w').close()
+    # the list of files to keep on the device, and a version that changes when any of them does
+    files, digest = [], hashlib.sha256()
+    for d, _, fs in sorted(os.walk(DOCS)):
+        for f in sorted(fs):
+            p = os.path.join(d, f); rel = os.path.relpath(p, DOCS).replace(os.sep, '/')
+            if rel in ('sw.js', '.nojekyll', 'og.jpg') or rel.startswith('licences/'): continue
+            files.append(rel); digest.update(rel.encode()); digest.update(open(p, 'rb').read())
+    sw = open(os.path.join(WEB, 'sw.template.js')).read()
+    version = digest.hexdigest()[:12]
+    sw = sw.replace('__VERSION__', version).replace('__FILES__', json.dumps(['./'] + files, indent=1))
+    assert '__' not in sw.split('const FILES')[0].replace('__VERSION__', '')
+    open(os.path.join(DOCS, 'sw.js'), 'w').write(sw)
+    print('docs: %d files, %.2f MB, %d font faces, %d kept on the device, version %s' % (*tally(DOCS), faces, len(files) + 1, version))
+
+if __name__ == '__main__': main()

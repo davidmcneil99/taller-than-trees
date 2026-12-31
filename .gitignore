@@ -1,0 +1,19 @@
+# third-party code restored by "npm install"
+node_modules/
+
+# the app's signing key and its password: never in the repository
+app/keystore/
+*.jks
+*.keystore
+
+# build output and caches
+app/build/
+app/www/
+
+# renders and screenshots from development
+shots/
+
+# editor and system clutter
+.DS_Store
+*.log
+__pycache__/
