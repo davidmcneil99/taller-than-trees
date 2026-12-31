@@ -785,12 +785,14 @@ export class Game {
     let ks = Math.max(1, Math.min(1.45, 0.86 / this.L.scale));
     for (let i = 1; i < signs.length; i++) ks = Math.min(ks, (signs[i].x - signs[i - 1].x - 8) / (((signs[i].w || 150) + (signs[i - 1].w || 150)) / 2));
     ks = Math.max(1, ks);
+    // while a district's name is across the screen the boards stand back, so the two are never read through each other
+    const tt = this.hud.toast, hush = 1 - 0.88 * (tt ? Math.max(0, Math.min(1, tt.life / 0.5, (tt.max - tt.life) / 0.4)) : 0);
     for (const sg of signs) {
       if (sg.x < view.x - 200 || sg.x > view.x + view.w + 200) continue;
       const bob = Math.sin(this.time * 1.6 + sg.x * 0.01) * 3, w = sg.w || 150, h = 52;
       // a board never hides her: while she stands or leaps in front of one it thins to a ghost of itself
       { const pl = this.player, over = pl && Math.abs(pl.x - sg.x) < (w * ks) / 2 + 52 && pl.y - 188 < sg.y + bob && pl.y > sg.y + bob - h * ks; sg.shown = (sg.shown === undefined ? 1 : sg.shown) + ((over ? 0.2 : 1) - (sg.shown === undefined ? 1 : sg.shown)) * 0.16; }
-      ctx.save(); ctx.globalAlpha = sg.shown;
+      ctx.save(); ctx.globalAlpha = sg.shown * hush;
       if (sg.pattern || sg.post) { // the training post below throws the board up as a cone of light
         const py = this.level.start.y - 80, by = sg.y + bob;
         const cg = ctx.createLinearGradient(0, py, 0, by); cg.addColorStop(0, 'rgba(88,230,212,0.2)'); cg.addColorStop(1, 'rgba(88,230,212,0.03)');
@@ -800,7 +802,7 @@ export class Game {
       ctx.translate(sg.x, sg.y + bob); ctx.scale(ks, ks);
       const x = 0, y = 0;
       ctx.fillStyle = 'rgba(12,30,40,0.9)'; roundRect(ctx, x - w / 2, y - h, w, h, 7); ctx.fill();
-      ctx.globalAlpha = sg.shown * (0.9 + 0.08 * Math.sin(this.time * 9 + sg.x));
+      ctx.globalAlpha = sg.shown * hush * (0.9 + 0.08 * Math.sin(this.time * 9 + sg.x));
       ctx.strokeStyle = 'rgba(88,230,212,0.85)'; ctx.lineWidth = 1.5; ctx.stroke();
       ctx.font = `700 12px ${FONT_BODY}`; ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic'; ctx.fillStyle = '#bff8ee';
       ctx.fillText(sg.label, x, y - h + 17);
