@@ -43,6 +43,34 @@ service cloud.firestore {
         && d.at == request.time;
     }
 
+    // ---- Signal Officer: begin
+    // The shared leaderboard of Signal Officer: one record for each call sign, that name's best arcade game, kept
+    // the same way as above. Publishing this file replaces the rules of both games, so keep both in it.
+    match /signal_officer_scores/{who} {
+      allow read: if true;
+      allow create: if soWellFormed(request.resource.data) && request.resource.data.name == who;
+      allow update: if soWellFormed(request.resource.data) && request.resource.data.name == who
+                    && request.resource.data.score > resource.data.score;
+      allow delete: if who == 'ZZ PROBE';
+    }
+
+    // name: as above; wave: the wave reached; kills: words destroyed; streak: the most of them in a row
+    // score: no more than a game of those kills and waves can come to. The sum is scoreCap() in the game's
+    //    src/board.js (700 a kill, 100 * wave at each wave's end, 1,000 to spare): change the two together.
+    function soWellFormed(d) {
+      return d.keys().hasOnly(['name', 'score', 'wave', 'kills', 'streak', 'v', 'at'])
+        && d.keys().hasAll(['name', 'score', 'wave', 'kills', 'streak', 'v', 'at'])
+        && d.name is string && d.name.size() <= 10 && d.name.matches('^[A-Z0-9]+( [A-Z0-9]+)*$')
+        && d.wave is int && d.wave >= 1 && d.wave <= 999
+        && d.kills is int && d.kills >= 0 && d.kills <= 99999
+        && d.streak is int && d.streak >= 0 && d.streak <= d.kills
+        && d.score is int && d.score > 0 && d.score <= 5000000
+        && d.score <= d.kills * 700 + 50 * d.wave * (d.wave + 1) + 1000
+        && d.v is int && d.v >= 1 && d.v <= 99
+        && d.at == request.time;
+    }
+    // ---- Signal Officer: end
+
     // nothing else in the database is open
     match /{document=**} {
       allow read, write: if false;
