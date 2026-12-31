@@ -52,7 +52,9 @@ const BASE = '/taller-than-trees/';
   await a.page.reload(); await ready(a.page);
   await a.page.touchscreen.tap(450, 200); await a.page.waitForTimeout(1500);
   res.offline = await a.page.evaluate(() => ({ state: window.__G.state, progressKept: window.__G.meta.seeds === 23, touchLayout: window.__G.L.touch, deck: window.__G.L.deckH > 0 }));
-  res.offline.requestsThatReachedTheServer = asked.length - before;
+  // (each time it opens, the page asks whether there is a newer copy of the game: this test browser lets that one
+  // question through even when told it is offline, where a phone without a connection simply gets no answer)
+  { const late = asked.slice(before); res.offline.requestsThatReachedTheServer = late.filter((p) => p !== BASE + 'sw.js').length; res.offline.askedForANewerCopy = late.length - res.offline.requestsThatReachedTheServer; }
   await a.page.screenshot({ path: path.join(outDir, '2_offline_play.png') });
   await a.ctx.close();
 
