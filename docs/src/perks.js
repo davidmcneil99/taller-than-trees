@@ -50,8 +50,9 @@ export const techName = (id) => { const t = SCHOOL.find((q) => q.id === id); ret
 
 const KEY = 'taller-than-trees.meta.v1';
 export function loadMeta() {
-  const base = { seeds: 0, up: {}, tech: {}, best: 0, runs: 0, wins: 0, seenIntro: false, muted: false };
-  try { const raw = shellLoad() || localStorage.getItem(KEY); if (raw) { const m = { ...base, ...JSON.parse(raw) }; if (!m.tech || typeof m.tech !== 'object') m.tech = {}; if (!m.up || typeof m.up !== 'object') m.up = {}; return m; } } catch (e) { /* storage may be unavailable; play without it */ }
+  // (name: the one shown on the shared leaderboard; mine: this player's own best cycles, kept on the device)
+  const base = { seeds: 0, up: {}, tech: {}, best: 0, runs: 0, wins: 0, seenIntro: false, muted: false, name: '', mine: [] };
+  try { const raw = shellLoad() || localStorage.getItem(KEY); if (raw) { const m = { ...base, ...JSON.parse(raw) }; if (!m.tech || typeof m.tech !== 'object') m.tech = {}; if (!m.up || typeof m.up !== 'object') m.up = {}; if (!Array.isArray(m.mine)) m.mine = []; if (typeof m.name !== 'string') m.name = ''; return m; } } catch (e) { /* storage may be unavailable; play without it */ }
   return base;
 }
 export function saveMeta(meta) { let s; try { s = JSON.stringify(meta); } catch (e) { return; } shellSave(s); try { localStorage.setItem(KEY, s); } catch (e) { /* ignore */ } }

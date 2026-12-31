@@ -1,5 +1,6 @@
 // Game loop, run structure, camera, combat resolution and the frame renderer.
-import { STEP, TILE, VIEW, PLAYER, COLORS } from './config.js';
+import { STEP, TILE, VIEW, PLAYER, COLORS, SCORE, STAGE_NAMES } from './config.js';
+import { Board, boardConfig } from './board.js';
 import { Input } from './input.js';
 import { generateLevel } from './level.js';
 import { BIOMES } from './levelart.js';
@@ -62,7 +63,8 @@ export class Game {
     // either can be stepped down further while playing if frames run late. ?q=0..2 forces a tier.
     this.quality = params.has('q') ? clamp(+params.get('q') || 0, 0, 2) : (params.has('touch') || (window.matchMedia && window.matchMedia('(pointer: coarse)').matches)) ? 1 : 0;
     this.s3d.setTier(this.quality);
-    this.run = { seed: 1, depth: 0, cowries: 0, seeds: 0, kills: 0, time: 0, bestCombo: 0, score: 0 };
+    this.run = { seed: 1, depth: 0, cowries: 0, seeds: 0, kills: 0, time: 0, bestCombo: 0, score: 0, stagePts: 0, banked: [] };
+    this.board = new Board(boardConfig(params));
     this.hurtFlash = 0; this.exitT = 0; this.fade = 1; this.fadeDir = -1; this.moteT = 0; this.pendingPick = 0; this.boss = null;
     this.regions = [];
     this.shareEl = document.getElementById('share');
@@ -123,7 +125,9 @@ export class Game {
 
   // ------------------------------------------------------------ run and level setup
   newRun(seed, depth = 0) {
-    this.run = { seed, depth, cowries: 0, seeds: 0, kills: 0, time: 0, bestCombo: 0, score: 0 };
+    // score: what this cycle has come to so far. stagePts: the part of it earned in the stage being played, not yet
+    // banked. banked: the finished stages of this cycle, { k: biome, pts }.
+    this.run = { seed, depth, cowries: 0, seeds: 0, kills: 0, time: 0, bestCombo: 0, score: 0, stagePts: 0, banked: [] };
     const p = this.player = new Player(this), up = this.meta.up;
     p.maxFlasks += up.flask || 0; p.maxHp += (up.hp || 0) * 15; p.hp = p.maxHp; p.power += (up.power || 0) * 0.08;
     if (up.lesson) { const rng = new RNG(seed); applyTeaching(p, rng.pick(TEACHINGS.filter((t) => t.id !== 'wind')).id); }
@@ -173,7 +177,7 @@ export class Game {
   }
 
   // ------------------------------------------------------------ flow
-  begin() { if (this.state !== 'title') return; this.menus.close(); this.state = 'play'; this.stateT = 0; if (this.audio) { this.audio.start(); this.audio.setMood(this.stage().biome); } this.sfx('start'); }
+  begin() { if (this.state !== 'title') return; this.menus.close(); this.state = 'play'; this.stateT = 0; if (this.audio) { this.audio.start(); this.audio.setMood(this.stage().biome); } this.sfx('start'); this.fullIfSet(); }
   // Straight to the arena, to learn the boss: you arrive as you would after two districts (two teachings), and
   // the bout banks nothing and counts for nothing.
   practice() {
@@ -181,6 +185,7 @@ export class Game {
     this.menus.close(); this.startPractice(this.run.seed);
     this.state = 'play'; this.stateT = 0;
     if (this.audio) { this.audio.start(); this.audio.setMood(this.stage().biome); }
+    this.fullIfSet();
     this.sfx('start');
   }
   startPractice(seed) {
@@ -191,7 +196,53 @@ export class Game {
     this.hud.say(this.stage().name, 'a practice bout: nothing is kept', 3.2);
   }
   pause() { if (this.state === 'play' && !this.menus.open) { this.menus.show('pause'); this.sfx('tick'); } }
-  resume() { this.menus.close(); }
+  resume() { this.menus.close(); this.fullIfSet(); }
+  // ---- full screen. In a phone's browser the address bar and the status bar take a fifth of a sideways screen, so
+  // on a touch screen the game asks for the whole screen when play begins or resumes (FULL SCREEN in the pause menu
+  // turns that off, or on for a PC). Nothing is asked where the game already has the screen (opened from a home
+  // screen icon, or inside the phone app), where it is a guest in another page, or on an iPhone or iPad, where the
+  // way to a full screen is Add to Home Screen.
+  canFull() {
+    try {
+      // (worked out once, before the game has ever taken the screen: the display-mode test below is also true while
+      // it has, and asked again then it would say that there is nothing to offer)
+      if (this.fullOk === undefined) {
+        const el = document.documentElement, apple = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+        const own = !!window.Shell || navigator.standalone === true || window.matchMedia('(display-mode: fullscreen), (display-mode: standalone)').matches;
+        this.fullOk = !!document.fullscreenEnabled && !!el.requestFullscreen && window.top === window && !own && !apple;
+      }
+      return this.fullOk;
+    } catch (e) { return false; }
+  }
+  isFull() { return !!document.fullscreenElement; }
+  // an iPhone or iPad showing the game in a browser tab: Safari gives a page the whole screen only from the home screen
+  appleTab() { try { if (this.apple === undefined) this.apple = (/iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)) && navigator.standalone !== true && window.top === window; return this.apple; } catch (e) { return false; } }
+  fullSet() { return this.meta.full === 1 || (this.meta.full !== 0 && this.coarse); }
+  // (while the browser changes the screen the picture jumps, so the world holds still for a moment)
+  fullIfSet() { if (this.canFull() && this.fullSet() && !this.isFull()) { this.fullWanted = true; this.hitstop = Math.max(this.hitstop, 0.6); this.tryFull(false); } }
+  // A browser grants the whole screen only while it is handling a press, and for a finger that means the moment it
+  // lifts: so the wish is kept, and carried out there (boot() calls this at each release).
+  tryFull(release) {
+    if (!this.fullWanted) return;
+    if (!this.canFull() || this.isFull()) { this.fullWanted = false; return; }
+    const ua = navigator.userActivation;
+    if (ua ? !ua.isActive : !release) return;
+    this.fullWanted = false;
+    try {
+      const p = document.documentElement.requestFullscreen({ navigationUI: 'hide' });
+      // with the whole screen, a phone can also be held to the sideways picture whatever its rotation setting says
+      const lock = () => { try { const o = screen.orientation; if (this.coarse && o && o.lock) { const q = o.lock('landscape'); if (q && q.catch) q.catch(() => {}); } } catch (e) { /* not offered: nothing changes */ } };
+      if (p && p.then) p.then(lock, () => {}); else lock();
+    } catch (e) { /* refused: the game plays on as it was */ }
+  }
+  toggleFull() {
+    if (!this.canFull()) return;
+    // (it is the setting that is flipped, not the state of the screen: after a swipe has taken the screen back the
+    // setting is still on, and one press turns it off for good)
+    if (this.fullSet()) { this.meta.full = 0; this.fullWanted = false; if (this.isFull()) try { const p = document.exitFullscreen(); if (p && p.catch) p.catch(() => {}); } catch (e) { /* ignore */ } }
+    else { this.meta.full = 1; this.fullWanted = true; this.tryFull(false); }
+    saveMeta(this.meta);
+  }
   toggleMute() { if (this.audio) { this.audio.setMuted(!this.audio.muted); this.meta.muted = this.audio.muted; saveMeta(this.meta); } }
   // screen shake: full, gentle or off (kept between visits)
   applyShake() { this.fx.shakeScale = [1, 0.55, 0][this.meta.shake || 0]; }
@@ -203,12 +254,12 @@ export class Game {
   tellShellRate() { try { if (window.Shell && window.Shell.rate) window.Shell.rate(this.fullRate() ? 1 : 0); } catch (e) { /* no shell */ } }
   toggleRate() { this.meta.rate = this.fullRate() ? 0 : 1; saveMeta(this.meta); this.tellShellRate(); this.sfx('tick'); }
   toggleShake() { this.meta.shake = ((this.meta.shake || 0) + 1) % 3; saveMeta(this.meta); this.applyShake(); if (this.meta.shake !== 2) this.fx.shake(0.6); }
-  abandon() { this.menus.close(); this.bank(); this.newRun(((Math.random() * 1e9) | 0) + 1); this.state = 'title'; this.menus.show('title'); }
+  abandon() { this.menus.close(); this.endCycle('left'); this.bank(); this.newRun(((Math.random() * 1e9) | 0) + 1); this.state = 'title'; this.menus.show('title'); }
   bank() { const m = this.meta; if (this.run.practice) { this.run.seeds = 0; return; } m.seeds += this.run.seeds; this.run.seeds = 0; m.best = Math.max(m.best, this.run.depth); m.bestScore = Math.max(m.bestScore || 0, this.run.score || 0); m.runs++; saveMeta(m); }
   restart(win) {
     this.menus.close();
     if (this.run.practice) this.startPractice(this.run.seed);
-    else if (win) { this.state = 'rest'; this.openRest(); return; } else this.newRun(((Math.random() * 1e9) | 0) + 1);
+    else if (win) { this.newCycle(); this.state = 'rest'; this.openRest(); return; } else this.newRun(((Math.random() * 1e9) | 0) + 1);
     this.state = 'play'; this.stateT = 0;
   }
   openRest() {
@@ -322,8 +373,10 @@ export class Game {
       if (this.stateT > 3.2 && !this.menus.open) { if (!this.run.practice) this.meta.wins++; this.bank(); this.menus.selInit = false; this.menus.show('dead', { win: true }); }
     } else if (this.state === 'exit') {
       this.stepWorld(dt);
-      if (this.stateT > 0.5) this.fadeDir = 1;
-      if (this.stateT > 1.0) { this.state = 'rest'; this.openRest(); }
+      // time to read what was banked (a press moves on), then the street fades and the rest stop opens
+      if (this.stateT > 0.7 && this.stateT < 2.3 && (e.confirm || e.attack || e.jump)) this.stateT = 2.3;
+      if (this.stateT > 2.3) this.fadeDir = 1;
+      if (this.stateT > 2.8) { this.state = 'rest'; this.openRest(); }
     }
     this.hud.update(dt);
   }
@@ -378,7 +431,7 @@ export class Game {
     this.updateCam(dt);
     if (this.state === 'play' && !this.boss) {
       const ex = this.level.exit;
-      if (Math.abs(p.x - ex.x) < 34 && Math.abs(p.y - ex.y) < 20 && p.grounded) { this.exitT += dt; if (this.exitT > 0.3) { this.state = 'exit'; this.stateT = 0; this.sfx('door'); } } else this.exitT = 0;
+      if (Math.abs(p.x - ex.x) < 34 && Math.abs(p.y - ex.y) < 20 && p.grounded) { this.exitT += dt; if (this.exitT > 0.3) { this.state = 'exit'; this.stateT = 0; this.sfx('door'); this.projectiles.length = 0; this.bankStage(SCORE.gate); } } else this.exitT = 0;
     }
   }
 
@@ -528,7 +581,7 @@ export class Game {
     this.fx.shake(en.isBoss ? 0.9 : 0.35); // the boss's freeze came with the last blow (onBossFalling); here it simply breaks
     if (p.perks.diet && !p.dead) { p.hp = Math.min(p.maxHp, p.hp + 4); this.fx.text(p.x, p.y - 150, '+4', '#9dff9a', 13); }
     this.sfx(en.isBoss ? 'bossDown' : 'kill');
-    if (en.isBoss) { this.boss = null; this.state = 'won'; this.stateT = 0; for (const o of this.enemies) if (o !== en) { o.hp = 0; o.dead = true; } this.projectiles.length = 0; }
+    if (en.isBoss) { this.boss = null; this.state = 'won'; this.stateT = 0; for (const o of this.enemies) if (o !== en) { o.hp = 0; o.dead = true; } this.projectiles.length = 0; this.bankStage(SCORE.boss); this.endCycle('won'); }
   }
   dropLoot(x, y, cowries, seeds) {
     for (let i = 0; i < cowries; i++) this.pickups.push(new Pickup('cowrie', x, y, (Math.random() - 0.5) * 320, -180 - Math.random() * 260));
@@ -605,10 +658,64 @@ export class Game {
   onHeal(p) { this.fx.burst(p.x, p.y - 60, '#9dff9a', 14, 160); this.fx.ring(p.x, p.y - 50, 10, 60, '#9dff9a', 0.4, 3); this.sfx('heal'); }
   onPlayerHurt(dmg) { this.hurtFlash = 1; this.hitstop = Math.max(this.hitstop, 0.07); this.fx.shake(0.45); const p = this.player; this.fx.burst(p.x, p.y - 50, '#ff6a7a', 12, 300); this.fx.flash(p.x, p.y - 52, 40, '#ffe0e4', 0.1); this.fx.ring(p.x, p.y - 52, 10, 62, '#ff8a96', 0.24, 4); this.sfx('hurt'); }
   onSecondWind(p) { this.fx.ring(p.x, p.y - 60, 10, 200, '#9ffff0', 0.6, 7); this.fx.flash(p.x, p.y - 60, 70, '#9ffff0', 0.3); this.fx.text(p.x, p.y - 170, 'SECOND WIND', COLORS.cyan, 18, 1.2); this.slowT = 0.5; this.sfx('perfect'); }
-  onPlayerDeath() { this.state = 'dead'; this.stateT = 0; this.fx.shake(0.9); this.sfx('death'); if (this.audio) this.audio.duck(); }
+  onPlayerDeath() { this.state = 'dead'; this.stateT = 0; this.fx.shake(0.9); this.sfx('death'); if (this.audio) this.audio.duck(); this.endCycle('fell'); }
   // What a string of blows is worth: every five in a row adds half again, up to five times over.
   comboMult(n) { return 1 + Math.min(8, Math.floor(n / 5)) * 0.5; }
-  addScore(pts) { if (this.run.practice) return; this.run.score += pts; this.comboPts = (this.comboPts || 0) + pts; this.hud.scorePop = 1; }
+  addScore(pts) { if (this.run.practice || this.run.cycleDone) return; this.run.stagePts += pts; this.run.score += pts; this.comboPts = (this.comboPts || 0) + pts; this.hud.scorePop = 1; }
+  // ---- the score of a cycle
+  // A run that may stand on the shared board: a real one, with nothing switched on for trying things out.
+  fair() { return !this.run.practice && !this.unlockAll && !this.params.has('depth'); }
+  // A stage is finished (its gate is taken, or the boss is down): what it earned, and a bonus for finishing it, is banked.
+  bankStage(bonus) {
+    const r = this.run; if (r.practice || r.cycleDone) return;
+    const k = this.level.biome, pts = r.stagePts + bonus;
+    if (k !== 'boss') { this.hud.banked = { name: STAGE_NAMES[k].toUpperCase(), earned: r.stagePts, bonus, t: 0 }; this.sfx('seed'); }
+    else this.hud.note(`+${bonus.toLocaleString('en-US')} for felling the Undertaker`, COLORS.sun);
+    r.banked.push({ k, pts }); r.score += bonus; r.stagePts = 0; this.hud.scorePop = 1;
+  }
+  // The cycle is over: won (the boss fell), fell (she did), or left (the run was abandoned). A stage that was not
+  // finished keeps only part of its points. The result goes on the end screen, into the player's own list of best
+  // cycles, and, when the run is a fair one and the player has given a name, to the shared board.
+  endCycle(how) {
+    const r = this.run; if (r.practice || r.cycleDone) return null;
+    // (one place for each stage of the cycle, in order; a stage never played stays empty)
+    const order = STAGES.map((q) => q.biome), stages = order.map(() => null);
+    for (const b of r.banked) stages[order.indexOf(b.k)] = { k: b.k, pts: b.pts };
+    // (a stage whose gate has been taken is banked for good: should the cycle end before the next stage begins,
+    // there is no unfinished stage to count)
+    const at = order.indexOf(this.level.biome);
+    if (how !== 'won' && !stages[at]) {
+      const keep = Math.floor(r.stagePts * SCORE.fallKeep), lost = r.stagePts - keep;
+      stages[at] = { k: this.level.biome, pts: keep, lost };
+      if (lost > 0 && how === 'fell') this.hud.note(`-${lost.toLocaleString('en-US')}: half of this stage is lost with the fall`, '#ff8a8a');
+    }
+    const total = stages.reduce((a, s) => a + (s ? s.pts : 0), 0), m = this.meta;
+    const res = { stages, total, reached: r.banked.length, won: how === 'won', how, cycle: Math.floor(r.depth / STAGES.length) + 1, fair: this.fair(), best: total > 0 && total > (m.bestScore || 0), posted: false };
+    r.cycleDone = true; r.result = res; r.score = total; r.stagePts = 0;
+    m.bestScore = Math.max(m.bestScore || 0, total);
+    if (res.fair && total > 0) m.mine = (m.mine || []).concat([{ t: total, s: [0, 1, 2].map((i) => (stages[i] ? stages[i].pts : 0)), r: res.reached, c: res.cycle, at: Date.now() }]).sort((a, b) => b.t - a.t).slice(0, 10);
+    saveMeta(m);
+    if (m.name) this.postResult(res);
+    return res;
+  }
+  // Sends a finished cycle to the shared board, once, if this copy of the game has one and the run was a fair one.
+  postResult(res) {
+    if (!res || res.posted || !res.fair || res.total <= 0 || !this.board.on || !this.meta.name) return false;
+    res.posted = true; this.board.post({ name: this.meta.name, total: res.total, s: [0, 1, 2].map((i) => (res.stages[i] ? res.stages[i].pts : 0)), reached: res.reached, cycle: res.cycle });
+    return true;
+  }
+  // A name has just been given or changed. The cycles this device holds are this player's, so the best of them
+  // (the one on the end screen among them) is offered to the board under the name. After a change of name the
+  // row under the old one stays where it is: nothing can be taken off the board from the game.
+  setName(n) {
+    const m = this.meta; m.name = n;
+    saveMeta(m);
+    const best = (m.mine || []).slice().sort((a, b) => b.t - a.t)[0], res = this.run.result;
+    if (res && res.fair && res.total > 0) res.posted = true;
+    if (best && this.board.on) this.board.post({ name: n, total: best.t, s: best.s, reached: best.r, cycle: best.c });
+  }
+  // Walking on after the boss: a new cycle, counted from nothing.
+  newCycle() { const r = this.run; r.banked = []; r.stagePts = 0; r.score = 0; r.cycleDone = false; r.result = null; r.kills = 0; r.time = 0; r.bestCombo = 0; }
   onComboBroken(n) { this.fx.text(this.player.x, this.player.y - 190, `COMBO BROKEN AT ${n}`, COLORS.danger, 14, 0.9); }
   // ---- machines that cannot act say so
   onGuardBreak(en) {
@@ -701,6 +808,7 @@ export class Game {
 
   // ------------------------------------------------------------ UI pointer
   pointerDown(x, y) {
+    if (this.menus.open && !this.menus.settled()) return true; // (a tap that follows a change of screen this closely was meant for the last one)
     for (let i = this.regions.length - 1; i >= 0; i--) { const r = this.regions[i]; if (x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h) { r.fn(); return true; } }
     return this.menus.open; // swallow stray taps while a menu is up
   }
@@ -826,9 +934,12 @@ export function boot(canvas, params) {
   window.__G = g; window.__ENEMY = ENEMY_TYPES;
   import('./audio.js').then((m) => { g.audio = new m.AudioEngine(); g.audio.setMuted(!!g.meta.muted || params.has('mute')); g.input.onFirstGesture = () => g.audio.unlock(); if (g.input.gestured) g.audio.unlock(); }).catch(() => { /* the game is fully playable without sound */ });
   // browsers differ on which event counts as the gesture that may start audio, so listen for several
-  for (const ev of ['pointerup', 'touchend', 'click', 'keydown']) window.addEventListener(ev, () => { if (g.audio) g.audio.unlock(); }, { passive: true });
+  for (const ev of ['pointerup', 'touchend', 'click', 'keydown']) window.addEventListener(ev, () => { if (g.audio) g.audio.unlock(); g.tryFull(true); }, { passive: true });
   document.addEventListener('visibilitychange', () => { if (document.hidden) { g.pause(); g.last = 0; if (g.audio) g.audio.sleep(); } else if (g.audio) g.audio.wake(); });
   document.addEventListener('gesturestart', (e) => e.preventDefault());
+  // the whole screen was taken back in the middle of play (a swipe, the Esc key): the picture has just jumped, so
+  // the game waits, and RESUME asks for the screen again
+  document.addEventListener('fullscreenchange', () => { if (g.isFull()) g.hitstop = Math.max(g.hitstop, 0.35); else if (g.state === 'play' && g.canFull() && g.fullSet()) g.pause(); });
   if (document.fonts && document.fonts.load) { document.fonts.load('800 20px "Unbounded"').catch(() => {}); document.fonts.load('700 16px "Saira Condensed"').catch(() => {}); document.fonts.load('500 16px "Saira Condensed"').catch(() => {}); }
   g.start();
   return g;

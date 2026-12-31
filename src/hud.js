@@ -23,6 +23,8 @@ export class Hud {
   }
   onComboEnd() { this.beadFade = Math.min(this.beadFade, 0.5); }
   say(text, sub = '', life = 2.6) { this.toast = { text, sub, life, max: life }; }
+  // a few words beside the score when it changes for a reason worth saying (points lost to a fall, a bonus)
+  note(text, col) { this.scoreNote = { text, col, t: 0 }; }
 
   update(dt) {
     for (const b of this.beads) b.t += dt;
@@ -33,6 +35,8 @@ export class Hud {
     this.hpShown = lerp(this.hpShown, p.hp / p.maxHp, 1 - Math.exp(-8 * dt));
     this.cowriePop = Math.max(0, this.cowriePop - dt * 4);
     if (this.toast) { this.toast.life -= dt; if (this.toast.life <= 0) this.toast = null; }
+    if (this.banked) { this.banked.t += dt; if (this.banked.t > 3.4) this.banked = null; }
+    if (this.scoreNote) { this.scoreNote.t += dt; if (this.scoreNote.t > 3) this.scoreNote = null; }
   }
 
   draw(ctx, L) {
@@ -139,6 +143,19 @@ export class Hud {
       ctx.fillStyle = 'rgba(12,8,20,0.6)'; roundRect(ctx, rx - sw2 - 52 * u, 38 * u, sw2 + 60 * u, 19 * u, 9.5 * u); ctx.fill();
       ctx.fillStyle = this.scorePop > 0.5 ? '#fff6dd' : COLORS.bone; ctx.fillText(st, rx - 8 * u, 48 * u);
       ctx.font = `600 ${Math.round(9.5 * u)}px ${FONT_BODY}`; ctx.fillStyle = 'rgba(243,230,207,0.62)'; ctx.fillText('SCORE', rx - sw2 - 15 * u, 48.5 * u);
+      if (this.scoreNote) { // to the left of the score, on a plate of its own
+        const n = this.scoreNote, a = clamp(n.t / 0.15, 0, 1) * clamp((3 - n.t) / 0.5, 0, 1), nx = rx - sw2 - 58 * u;
+        ctx.globalAlpha = a; ctx.font = `700 ${Math.round(11.5 * u)}px ${FONT_BODY}`; const nw = ctx.measureText(n.text).width;
+        ctx.fillStyle = 'rgba(12,8,20,0.72)'; roundRect(ctx, nx - nw - 16 * u, 38 * u, nw + 16 * u, 19 * u, 9.5 * u); ctx.fill();
+        ctx.fillStyle = n.col; ctx.fillText(n.text, nx - 8 * u, 48.5 * u); ctx.globalAlpha = 1;
+      } else if (g.run.stagePts > 0 && !g.run.cycleDone) { // what this stage has earned and its gate has not banked yet
+        const rt = g.run.stagePts.toLocaleString('en-US'), nx = rx - sw2 - 58 * u;
+        ctx.font = `700 ${Math.round(12 * u)}px ${FONT_BODY}`; const rw = ctx.measureText(rt).width;
+        ctx.font = `600 ${Math.round(9.5 * u)}px ${FONT_BODY}`; const lw = ctx.measureText('AT RISK').width;
+        ctx.fillStyle = 'rgba(12,8,20,0.6)'; roundRect(ctx, nx - rw - lw - 24 * u, 38 * u, rw + lw + 24 * u, 19 * u, 9.5 * u); ctx.fill();
+        ctx.fillStyle = 'rgba(255,176,114,0.9)'; ctx.fillText('AT RISK', nx - rw - 15 * u, 48.5 * u);
+        ctx.font = `700 ${Math.round(12 * u)}px ${FONT_BODY}`; ctx.fillStyle = '#ffd2a8'; ctx.fillText(rt, nx - 8 * u, 48 * u);
+      }
     }
     if (p.comboCount > 1) {
       const n = p.comboCount, mult = g.comboMult(n), k = clamp(p.comboTimer / 2.4, 0, 1), sc = 1 + this.comboPop * 0.28, hot = mult >= 4 ? '#ff6a5a' : mult >= 2.5 ? '#ff9a4a' : COLORS.sun, y0 = 63 * u, bw2 = 96 * u;
@@ -163,6 +180,21 @@ export class Hud {
       ctx.lineWidth = 5; ctx.strokeStyle = 'rgba(12,8,20,0.55)'; ctx.strokeText(t.text, play.w / 2, ty);
       ctx.fillText(t.text, play.w / 2, ty);
       if (t.sub) { ctx.font = `500 ${Math.round(14 * u)}px ${FONT_BODY}`; ctx.fillStyle = COLORS.sun; ctx.strokeText(t.sub, play.w / 2, ty + 24 * u); ctx.fillText(t.sub, play.w / 2, ty + 24 * u); }
+      ctx.globalAlpha = 1;
+    }
+    // ---- a stage banked at its gate: what it earned, with the gate's bonus counted on
+    if (this.banked) {
+      const b = this.banked, a = clamp(b.t / 0.16, 0, 1) * clamp((3.4 - b.t) / 0.3, 0, 1), k = clamp((b.t - 0.2) / 0.4, 0, 1), ease = 1 - (1 - k) * (1 - k), fmt = (n) => n.toLocaleString('en-US');
+      const sub = `${fmt(b.earned)} earned  +  ${fmt(b.bonus)} for reaching the gate`, safe = 'yours now, even if you are felled';
+      ctx.font = `500 ${Math.round(12.5 * u)}px ${FONT_BODY}`;
+      const pw = Math.min(play.w - 24 * u, Math.max(290 * u, ctx.measureText(sub).width + 48 * u)), ph = 108 * u, px = play.w / 2 - pw / 2, py = Math.max(play.h * 0.17, 62 * u) - (1 - clamp(b.t / 0.16, 0, 1)) * 8 * u;
+      ctx.globalAlpha = a;
+      roundRect(ctx, px, py, pw, ph, 10 * u); ctx.fillStyle = 'rgba(16,10,24,0.88)'; ctx.fill(); ctx.lineWidth = 1.5; ctx.strokeStyle = 'rgba(255,196,90,0.75)'; ctx.stroke();
+      ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
+      ctx.font = `800 ${Math.round(14 * u)}px ${FONT_DISPLAY}`; ctx.fillStyle = COLORS.cyan; ctx.fillText(`${b.name} BANKED`, play.w / 2, py + 25 * u);
+      ctx.font = `700 ${Math.round(31 * u)}px ${FONT_BODY}`; ctx.fillStyle = k > 0 && k < 1 ? '#fff6dd' : COLORS.sun; ctx.fillText(fmt(Math.round(b.earned + b.bonus * ease)), play.w / 2, py + 59 * u);
+      ctx.font = `500 ${Math.round(12.5 * u)}px ${FONT_BODY}`; ctx.fillStyle = 'rgba(243,230,207,0.8)'; ctx.fillText(sub, play.w / 2, py + 78 * u);
+      ctx.font = `700 ${Math.round(12.5 * u)}px ${FONT_BODY}`; ctx.fillStyle = COLORS.seed; ctx.fillText(safe.toUpperCase(), play.w / 2, py + 96 * u);
       ctx.globalAlpha = 1;
     }
     ctx.restore();

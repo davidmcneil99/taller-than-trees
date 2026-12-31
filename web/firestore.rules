@@ -1,0 +1,51 @@
+rules_version = '2';
+
+// The shared leaderboard of Taller Than Trees.
+//
+// The game keeps one record for each player name in the collection "scores": that name's best cycle. There are
+// no accounts, so these rules are the whole of the gatekeeping. Anyone may read the board. Anyone may add a
+// well-formed score under a new name, or replace a name's score with a better one. Nothing can be lowered,
+// renamed or removed from the game. (Entries can be deleted by the project's owner in the Firebase console.)
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    match /scores/{who} {
+      allow read: if true;
+      allow create: if wellFormed(request.resource.data) && request.resource.data.name == who;
+      allow update: if wellFormed(request.resource.data) && request.resource.data.name == who
+                    && request.resource.data.total > resource.data.total;
+      // One row may be removed by anyone: the one kept for checking that a board works end to end
+      // (web/check_board.mjs). No player can take its name, and the game never shows it.
+      allow delete: if who == 'ZZ PROBE';
+    }
+
+    // name: capitals and digits, in words set apart by single spaces, ten characters at most
+    // s: the points of the three stages; total: their sum (the ceiling is far above what the game's machines can
+    //    yield, and only keeps absurd numbers out); reached: how many stages were finished (3 = the boss fell)
+    // cycle: which lap of the three stages this was; v: the version of the scoring rules; at: the server's own time
+    function wellFormed(d) {
+      return d.keys().hasOnly(['name', 'total', 's', 'reached', 'cycle', 'v', 'at'])
+        && d.keys().hasAll(['name', 'total', 's', 'reached', 'cycle', 'v', 'at'])
+        && d.name is string && d.name.size() <= 10 && d.name.matches('^[A-Z0-9]+( [A-Z0-9]+)*$')
+        && d.total is int && d.total > 0 && d.total <= 2000000
+        && d.s is list && d.s.size() == 3
+        && d.s[0] is int && d.s[1] is int && d.s[2] is int
+        && d.s[0] >= 0 && d.s[1] >= 0 && d.s[2] >= 0
+        && d.s[0] <= d.total && d.s[1] <= d.total && d.s[2] <= d.total
+        && d.s[0] + d.s[1] + d.s[2] == d.total
+        && d.reached is int && d.reached >= 0 && d.reached <= 3
+        // a stage that was never reached has no points
+        && (d.reached >= 1 || d.s[1] == 0) && (d.reached >= 2 || d.s[2] == 0)
+        // a finished stage carries its bonus: 1,000 for a gate, and for the boss 2,000 on top of the 2,500 it is worth
+        && (d.reached < 1 || d.s[0] >= 1000) && (d.reached < 2 || d.s[1] >= 1000) && (d.reached < 3 || d.s[2] >= 4500)
+        && d.cycle is int && d.cycle >= 1 && d.cycle <= 50
+        && d.v is int && d.v >= 1 && d.v <= 99
+        && d.at == request.time;
+    }
+
+    // nothing else in the database is open
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

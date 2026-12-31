@@ -8,7 +8,12 @@ It is the same game as index.html at the top of the project, with three differen
   - it can be added to a phone's home screen, where it opens full screen like an app (manifest, icons);
   - it stores itself on the device and then opens without a connection (sw.js).
 Its address, name and description are in web/site.json. The address is only used for the picture and text
-that a messaging app shows when the link is shared: everything else is relative, so the folder works at any path."""
+that a messaging app shows when the link is shared: everything else is relative, so the folder works at any path.
+
+The shared leaderboard is switched on by one more entry in web/site.json:
+    "board": { "project": "<the id of the Firebase project that holds the scores>" }
+Without it the website keeps only each player's own best scores, like the other copies of the game.
+The project needs a Firestore database with the rules in web/firestore.rules (see the README)."""
 import hashlib, json, os, re, shutil, sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'tools'))
 from bundle import ROOT, bundle, tally
@@ -46,6 +51,13 @@ def main():
         '<meta property="og:image:height" content="630">',
         '<meta name="twitter:card" content="summary_large_image">',
     ])
+    board = site.get('board') or {}
+    if board.get('project'):
+        # (the id is not a secret: what may be done with it is decided by the database's rules)
+        assert re.fullmatch(r'[a-z][a-z0-9-]{4,28}[a-z0-9]', board['project']), 'web/site.json: "board.project" is not a Firebase project id'
+        cfg = {'kind': 'firestore', 'project': board['project']}
+        if board.get('database'): cfg['database'] = board['database']
+        head += '\n<script>\n// the shared leaderboard this copy of the game reads and posts to (web/firestore.rules guards it)\nwindow.TTT_BOARD = %s;\n</script>' % json.dumps(cfg)
     html, k1 = re.subn(r'<title>[^<]*</title>', lambda m: head, html)
     worker = ("<script>\n// keeps a copy of the game on this device, so that it opens without a connection after the first visit\n"
               "if ('serviceWorker' in navigator) window.addEventListener('load', function () { navigator.serviceWorker.register('sw.js').catch(function () {}); });\n</script>\n</body>")
@@ -77,5 +89,6 @@ def main():
     assert '__' not in sw.split('const FILES')[0].replace('__VERSION__', '')
     open(os.path.join(DOCS, 'sw.js'), 'w').write(sw)
     print('docs: %d files, %.2f MB, %d font faces, %d kept on the device, version %s' % (*tally(DOCS), faces, len(files) + 1, version))
+    print('shared leaderboard: ' + ('Firebase project ' + board['project'] if board.get('project') else 'off (no "board" in web/site.json)'))
 
 if __name__ == '__main__': main()

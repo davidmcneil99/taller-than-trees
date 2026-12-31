@@ -24,6 +24,12 @@ export const VIEW = {
   heightFor(aspect, touch) { return aspect > 2.4 ? (touch ? 470 : 530) : aspect > 1.9 ? 600 : 680; }, // phones in landscape get a closer view
 };
 
+// Scoring. A cycle is three stages (Clay Quarter, Granite Enclosure, the Undertaker). The points earned in a stage are
+// banked when it is finished: walking through a district's gate adds `gate`, felling the boss adds `boss`. A fall ends
+// the cycle and keeps only `fallKeep` of the stage that was not finished.
+export const SCORE = { gate: 1000, boss: 2000, fallKeep: 0.5 };
+export const STAGE_NAMES = { clay: 'Clay Quarter', stone: 'Granite Enclosure', boss: 'The Undertaker' };
+
 export const COLORS = {
   ink: '#0d0a14', plum: '#2a1a33', clay: '#c96a3a', sun: '#ffc45a', cyan: '#3fe0d0', bone: '#f3e6cf',
   danger: '#ff3b4e', gold: '#ffd166', seed: '#7dffb0',

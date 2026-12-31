@@ -2,6 +2,9 @@
 // it, opened on a phone-sized touch screen, stored on the device, then opened again with the network cut off.
 // Also opens it on an upright phone, where the game should turn itself sideways.
 //   node web/test_site.js [shots-dir]          (needs Playwright; build first with python3 web/build_site.py)
+// With BOARD_HOST set to a running Firestore emulator (see web/test_board.mjs) it also plays through the shared
+// leaderboard on the built site: opening it by touch, tapping out a name, and a finished cycle arriving on the board.
+//   BOARD_HOST=http://127.0.0.1:8787 node web/test_site.js
 const { chromium } = require('playwright'), http = require('http'), fs = require('fs'), path = require('path');
 const docs = path.join(__dirname, '..', 'docs'), outDir = path.resolve(process.argv[2] || path.join(__dirname, '..', 'shots', 'site-test'));
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'application/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.woff2': 'font/woff2', '.png': 'image/png', '.jpg': 'image/jpeg', '.txt': 'text/plain; charset=utf-8' };
@@ -63,9 +66,51 @@ const BASE = '/taller-than-trees/';
   await b.page.screenshot({ path: path.join(outDir, '4_upright_play.png') });
   await b.ctx.close();
 
+  // ---- the shared leaderboard (only with a stand-in for the scores service running)
+  const BOARD = process.env.BOARD_HOST, PROJECT = process.env.BOARD_PROJECT || 'demo-ttt';
+  let boardOk = true;
+  if (BOARD) {
+    const root = `projects/${PROJECT}/databases/(default)/documents`, tag = 'T' + String(Date.now()).slice(-6);
+    const others = outside.length;
+    for (const [who, viewport] of [['sideways', { width: 892, height: 412 }], ['upright', { width: 412, height: 892 }]]) {
+      const c = await open(viewport), page = c.page, name = (who === 'upright' ? 'U' : 'S') + tag;
+      await page.goto(`${url}?boardproject=${PROJECT}&boardhost=${encodeURIComponent(BOARD)}&seed=7`); await ready(page);
+      await page.evaluate(() => { const g = window.__G; g.meta.name = ''; g.meta.mine = []; });
+      // a finger on a point of the game's picture: on an upright phone the picture is turned, so the finger lands elsewhere
+      const tap = async (x, y) => { const p = await page.evaluate(([x, y]) => (window.__G.sideways ? [window.innerWidth - y, x] : [x, y]), [x, y]); await page.touchscreen.tap(p[0], p[1]); await page.waitForTimeout(140); };
+      const item = (i) => page.evaluate((i) => { const m = window.__G.menus, it = m.items[i < 0 ? m.items.length + i : i]; return [it.x + it.w / 2, it.y + it.h / 2]; }, i);
+      await page.waitForTimeout(700);
+      await tap(...await item(2)); // the title's LEADERBOARD button
+      await page.waitForFunction(() => window.__G.board.status === 'ready', null, { timeout: 20000 });
+      const r = { opened: await page.evaluate(() => window.__G.menus.kind), state: await page.evaluate(() => window.__G.state) };
+      await page.waitForTimeout(400); await page.screenshot({ path: path.join(outDir, `5_board_${who}.png`) });
+      await tap(...await item(1)); await page.waitForTimeout(500); // SET YOUR NAME (after CLOSE)
+      r.nameScreen = await page.evaluate(() => window.__G.menus.kind);
+      const order = '1234567890QWERTYUIOPASDFGHJKLZXCVBNM';
+      for (const ch of name) await tap(...await item(order.indexOf(ch)));
+      await page.screenshot({ path: path.join(outDir, `6_name_${who}.png`) });
+      r.typed = await page.evaluate(() => window.__G.menus.data.text);
+      await tap(...await item(-2)); await page.waitForTimeout(400); // DONE
+      r.name = await page.evaluate(() => window.__G.meta.name);
+      // a short cycle: some points, then a fall (the game's own functions, so that the test does not depend on a fight)
+      await page.evaluate(() => { const g = window.__G; g.menus.back(); g.begin(); });
+      await page.waitForTimeout(600);
+      const total = await page.evaluate((who) => { const g = window.__G; g.addScore(who === 'upright' ? 2468 : 4680); const p = g.player; p.invuln = 0; p.hp = 1; p.takeHit(50, 1, {}); return g.run.result.total; }, who);
+      await page.waitForFunction(() => window.__G.menus.kind === 'dead' && window.__G.board.sent === 'sent' && window.__G.board.rank > 0, null, { timeout: 30000 });
+      await page.waitForTimeout(700); await page.screenshot({ path: path.join(outDir, `7_end_${who}.png`) });
+      r.sent = await page.evaluate(() => ({ sent: window.__G.board.sent, rank: window.__G.board.rank, of: window.__G.board.count }));
+      const held = await (await fetch(`${BOARD}/v1/${root}/scores/${name}`)).json();
+      r.onTheBoard = !!held.fields && +held.fields.total.integerValue === total && held.fields.name.stringValue === name;
+      res['board_' + who] = r;
+      boardOk = boardOk && r.opened === 'board' && r.state === 'title' && r.nameScreen === 'name' && r.typed === name && r.name === name && r.sent.sent === 'sent' && r.onTheBoard;
+      await c.ctx.close();
+    }
+    // (what went to the stand-in is not an outside request in the sense checked below)
+    for (let i = outside.length - 1; i >= others; i--) if (outside[i].startsWith(BOARD)) outside.splice(i, 1);
+  }
   res.outsideRequests = outside; res.errors = errors;
   console.log(JSON.stringify(res, null, 1));
   await browser.close(); server.close();
-  const ok = !errors.length && !outside.length && res.worker.active && res.worker.stored === res.expectedStored && res.offline.state === 'play' && res.offline.progressKept && res.offline.requestsThatReachedTheServer === 0 && res.upright.sideways && res.upright.afterTap === 'play' && res.fonts.every(Boolean);
+  const ok = !errors.length && !outside.length && res.worker.active && res.worker.stored === res.expectedStored && res.offline.state === 'play' && res.offline.progressKept && res.offline.requestsThatReachedTheServer === 0 && res.upright.sideways && res.upright.afterTap === 'play' && res.fonts.every(Boolean) && boardOk;
   console.log(ok ? 'SITE TEST PASS' : 'SITE TEST FAIL'); process.exit(ok ? 0 : 1);
 })().catch((e) => { console.error('TEST FAILED TO RUN', e); process.exit(2); });

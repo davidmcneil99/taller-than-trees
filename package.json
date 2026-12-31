@@ -8,6 +8,7 @@
     "check": "bash tools/chk.sh",
     "build:site": "python3 web/build_site.py",
     "test:site": "node web/test_site.js",
+    "test:board": "cd web && firebase emulators:exec --only firestore --project demo-ttt \"node test_board.mjs\"",
     "build:app": "bash app/build_apk.sh"
   },
   "dependencies": {

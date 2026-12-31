@@ -1,5 +1,8 @@
 {
   "url": "https://davidmcneil99.github.io/taller-than-trees/",
   "name": "Taller Than Trees",
-  "description": "A side-scrolling action game for a phone held sideways, or a PC. You are a giraffe who fights with her neck like a staff: tap in rhythm to chain thrusts, sweeps and overhead strikes."
+  "description": "A side-scrolling action game for a phone held sideways, or a PC. You are a giraffe who fights with her neck like a staff: tap in rhythm to chain thrusts, sweeps and overhead strikes.",
+  "board": {
+    "project": "taller-than-trees"
+  }
 }

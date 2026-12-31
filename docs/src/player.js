@@ -114,7 +114,8 @@ export class Player {
   startHeli() { this.state = 'heli'; this.stateT = 0; this.heliT = 0; this.move = null; this.queued = false; this.jumpBuf = 0; this.g.onHeli(this, true); }
 
   takeHit(dmg, dirX, opts = {}) {
-    if (this.dead || this.invuln > 0) return false;
+    // (at a gate she is through: nothing that was still on its way can touch her while what she earned is banked)
+    if (this.dead || this.invuln > 0 || this.g.state === 'exit') return false;
     if (this.state === 'dash' && this.stateT >= P.dashIFrames[0] && this.stateT <= P.dashIFrames[1]) { this.g.onDodge(this); return false; }
     // the guard stops what comes from the front. Raised just in time it turns the blow back on its sender;
     // a heavy blow that is merely blocked still drives her back and costs a little.

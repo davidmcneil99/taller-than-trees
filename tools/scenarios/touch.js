@@ -7,7 +7,7 @@ module.exports = async (page, { out }) => {
   const wait = (ms) => page.waitForTimeout(ms);
   log.push(['title', await st()]);
   // tap BEGIN (centre of the button)
-  const btn = await page.evaluate(() => { const g = window.__G; const r = g.regions[g.regions.length - 1] || g.regions[0]; return r ? [r.x + r.w / 2, r.y + r.h / 2] : null; });
+  const btn = await page.evaluate(() => { const g = window.__G; const r = g.regions[1] || g.regions[0]; return r ? [r.x + r.w / 2, r.y + r.h / 2] : null; }); // (0 is the whole screen, 1 the BEGIN button)
   await touch('touchStart', [[btn[0], btn[1], 9]]); await touch('touchEnd', []); await wait(300);
   log.push(['after begin', await st()]);
   await page.evaluate(() => { const g = window.__G; g.enemies.length = 0; });

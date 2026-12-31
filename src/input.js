@@ -23,6 +23,7 @@ export class Input {
     this.stick = { active: false, id: -1, ox: 0, oy: 0, x: 0, y: 0, nx: 0, ny: 0, upArmed: true };
     this.atk = { active: false, id: -1, sx: 0, sy: 0, x: 0, y: 0, t0: 0, swiped: false };
     this.pointerUI = null;      // (x, y, type) => true when a UI element consumed the press
+    this.textSink = null;       // (keyboard event) => true when a screen that takes typing used the key
     this.onFirstGesture = null; // called once on the first key or pointer press (audio unlock)
     this.gestured = false;
     this.padPrev = [];
@@ -37,6 +38,8 @@ export class Input {
   #bind() {
     const c = this.canvas;
     window.addEventListener('keydown', (e) => {
+      // a screen that takes typing (the name for the leaderboard) sees the keys first, and keeps those it uses
+      if (this.textSink && this.textSink(e)) { e.preventDefault(); this.#gesture(); return; }
       const a = KEYMAP[e.code];
       if (!a) return;
       e.preventDefault();
