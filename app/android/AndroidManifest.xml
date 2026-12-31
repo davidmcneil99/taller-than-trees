@@ -2,8 +2,8 @@
 <!-- Taller Than Trees as a phone app: the game's own files, shown full screen by the system web view. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="app.tallerthantrees.game"
-    android:versionCode="2"
-    android:versionName="1.1">
+    android:versionCode="3"
+    android:versionName="1.2">
 
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34" />
 
