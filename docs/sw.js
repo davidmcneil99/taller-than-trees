@@ -1,7 +1,7 @@
 // Taller Than Trees: keeps a copy of the game on the device, so that after the first visit it opens at once and
 // without a connection. This file is written by web/build_site.py; VERSION changes whenever any file does, and
 // a new version replaces the stored copy the next time the page is opened online.
-const VERSION = '6bc2a5e171e9';
+const VERSION = '255aa0df0b52';
 const CACHE = 'taller-than-trees-' + VERSION;
 const FILES = [
  "./",

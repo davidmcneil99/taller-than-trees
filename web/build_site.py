@@ -60,7 +60,20 @@ def main():
         head += '\n<script>\n// the shared leaderboard this copy of the game reads and posts to (web/firestore.rules guards it)\nwindow.TTT_BOARD = %s;\n</script>' % json.dumps(cfg)
     html, k1 = re.subn(r'<title>[^<]*</title>', lambda m: head, html)
     worker = ("<script>\n// keeps a copy of the game on this device, so that it opens without a connection after the first visit\n"
-              "if ('serviceWorker' in navigator) window.addEventListener('load', function () { navigator.serviceWorker.register('sw.js').catch(function () {}); });\n</script>\n</body>")
+              "if ('serviceWorker' in navigator) (function () {\n"
+              "  var had = !!navigator.serviceWorker.controller, again = false;\n"
+              "  // A newer copy of the game has just been stored, and this page came from the older one: show the new one\n"
+              "  // now, once, unless the player is already past the title (then it waits for the next visit).\n"
+              "  navigator.serviceWorker.addEventListener('controllerchange', function () {\n"
+              "    var g = window.__G;\n"
+              "    if (had && !again && (!g || (g.state === 'title' && g.menus.kind === 'title'))) { again = true; location.reload(); }\n"
+              "  });\n"
+              "  // (the browser is also asked outright to look for a newer copy each time the page is opened: left to itself it\n"
+              "  // may not look for a long while)\n"
+              "  window.addEventListener('load', function () {\n"
+              "    navigator.serviceWorker.register('sw.js').then(function (r) { return r && r.update ? r.update() : null; }).catch(function () {});\n"
+              "  });\n"
+              "})();\n</script>\n</body>")
     html, k2 = re.subn(r'</body>', lambda m: worker, html)
     assert (k1, k2) == (1, 1), (k1, k2)
     open(os.path.join(DOCS, 'index.html'), 'w').write(html)

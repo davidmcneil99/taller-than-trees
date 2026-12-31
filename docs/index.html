@@ -71,7 +71,20 @@ noscript { position: absolute; inset: 0; display: grid; place-items: center; fon
 <script type="module" src="src/main.js"></script>
 <script>
 // keeps a copy of the game on this device, so that it opens without a connection after the first visit
-if ('serviceWorker' in navigator) window.addEventListener('load', function () { navigator.serviceWorker.register('sw.js').catch(function () {}); });
+if ('serviceWorker' in navigator) (function () {
+  var had = !!navigator.serviceWorker.controller, again = false;
+  // A newer copy of the game has just been stored, and this page came from the older one: show the new one
+  // now, once, unless the player is already past the title (then it waits for the next visit).
+  navigator.serviceWorker.addEventListener('controllerchange', function () {
+    var g = window.__G;
+    if (had && !again && (!g || (g.state === 'title' && g.menus.kind === 'title'))) { again = true; location.reload(); }
+  });
+  // (the browser is also asked outright to look for a newer copy each time the page is opened: left to itself it
+  // may not look for a long while)
+  window.addEventListener('load', function () {
+    navigator.serviceWorker.register('sw.js').then(function (r) { return r && r.update ? r.update() : null; }).catch(function () {});
+  });
+})();
 </script>
 </body>
 </html>
